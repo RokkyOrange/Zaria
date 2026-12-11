@@ -35,6 +35,8 @@ paths:
           description: Список
         "403":
           description: Роль не допущена
+    post:
+      summary: Новая карта, только ресепшн. Телефон шифруется в базе
   /api/appointments/book:
     post:
       summary: Занять слот
@@ -93,6 +95,9 @@ paths:
   /api/backup:
     post:
       summary: Дамп и запись в учет копий
+  /api/backup/import:
+    post:
+      summary: Импорт SQL в базу zarya_restore. Рабочая база zarya не заменяется
   /api/audit:
     get:
       summary: Журнал аудита

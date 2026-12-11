@@ -17,6 +17,7 @@ docker exec zarya-pg psql -U postgres -d zarya -v ON_ERROR_STOP=1 -f /db/03_demo
 docker exec zarya-pg psql -U postgres -d zarya -v ON_ERROR_STOP=1 -f /db/04_api.sql
 docker exec zarya-pg psql -U postgres -d zarya -v ON_ERROR_STOP=1 -f /db/05_crud.sql
 docker exec zarya-pg psql -U postgres -d zarya -v ON_ERROR_STOP=1 -f /db/06_reports.sql
+docker exec zarya-pg psql -U postgres -d zarya -v ON_ERROR_STOP=1 -f /db/07_crypto.sql
 ```
 
 Скрипты рассчитаны на пустую базу. Если контейнер уже заполнен, перед повтором выполните `docker compose down` и снова `docker compose up -d`.
@@ -50,7 +51,7 @@ npm install
 npm start
 ```
 
-Адрес: http://127.0.0.1:3000. Рядом поднимается сервис резервных копий на порту 3001. Пароль всех учебных входов — `Zarya-2026`.
+Адрес: http://127.0.0.1:3000. Рядом поднимается сервис резервных копий на порту 3001. Пароль всех учебных входов — `Zarya-2026`. Телефон в карте хранится шифром AES. Импорт SQL админ БД загружает в базу `zarya_restore`, рабочая база `zarya` при этом не заменяется.
 
 | Логин | Роль | Экран |
 | --- | --- | --- |

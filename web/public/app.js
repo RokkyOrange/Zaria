@@ -24,10 +24,18 @@ const tabsByRole = {
     ["mine", "Мои данные"],
   ],
   admin_db: [
-    ["users", "Пользователи"],
+    ["users", "Админ-панель"],
     ["audit", "Журнал"],
     ["backup", "Копии"],
   ],
+};
+
+const roleTitle = {
+  admin_db: "Админ-панель",
+  reception: "Пользователь 1 — ресепшн",
+  doctor: "Пользователь 2 — врач",
+  head: "Пользователь 3 — зав. отделения",
+  patient: "Пользователь 4 — пациент",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -119,7 +127,7 @@ async function boot(user) {
   applySettings();
   $("login").hidden = true;
   $("app").hidden = false;
-  $("who").textContent = `${user.name} · ${user.title}`;
+  $("who").textContent = `${roleTitle[user.role]} · ${user.name}`;
   if (settings.saved_filter) {
     state.query = settings.saved_filter.toLowerCase();
     $("search").value = settings.saved_filter;
@@ -165,7 +173,12 @@ async function render() {
   main.replaceChildren(panel("Загрузка…"));
   try {
     const node = await views[state.tab]();
-    main.replaceChildren(node);
+    const wrap = document.createElement("div");
+    const banner = document.createElement("h2");
+    banner.className = "role-banner";
+    banner.textContent = roleTitle[state.user.role];
+    wrap.append(banner, node);
+    main.replaceChildren(wrap);
   } catch (err) {
     main.replaceChildren(panel(err.message));
   }
@@ -173,8 +186,25 @@ async function render() {
 
 const views = {
   async board() {
-    const [beds, stays] = await Promise.all([api("/api/beds"), api("/api/stays")]);
+    const [beds, stays, patients] = await Promise.all([api("/api/beds"), api("/api/stays"), api("/api/patients")]);
     const wrap = document.createElement("div");
+    const freeBeds = beds.filter((bed) => bed.status === "free");
+    const admitted = new Set(stays.map((stay) => stay.patient_id));
+    const waiting = patients.filter((item) => !admitted.has(item.id));
+    if (freeBeds.length && waiting.length) {
+      const admit = document.createElement("form");
+      admit.className = "panel form-row";
+      admit.innerHTML = `<label>Пациент <select name="patientId">${waiting.map((item) => `<option value="${item.id}">${item.full_name}</option>`).join("")}</select></label>
+        <label>Свободная койка <select name="bedId">${freeBeds.map((bed) => `<option value="${bed.bed_id}">${bed.department_name}, палата ${bed.ward_number}, койка ${bed.bed_number}</option>`).join("")}</select></label>
+        <button>Положить</button>`;
+      admit.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(admit));
+        await post("/api/stays/admit", { patientId: Number(data.patientId), bedId: Number(data.bedId) });
+        render();
+      });
+      wrap.append(admit);
+    }
     wrap.append(tablePanel("Коечный фонд", ["Отделение", "Палата", "Койка", "Статус", "Пациент"], filterRows(beds).map((bed) => [
       bed.department_name, bed.ward_number, bed.bed_number, statusText(bed.status), bed.patient_name || "—",
     ])));
@@ -254,7 +284,7 @@ const views = {
     });
     tools.append(exp, file, sortSelect);
     wrap.append(tools);
-    if (state.user.role === "reception" && rows.length) wrap.append(patientForm(rows));
+    if (state.user.role === "reception") wrap.append(createPatientForm(), patientForm(rows));
     wrap.append(tablePanel("Карты", ["ФИО", "Дата рождения", "Полис", "Срок", "Группа крови"], filterRows(rows).map((item) => [
       item.full_name, fmt(item.birth_date), item.oms_policy, item.gestational_weeks ?? "—", item.blood_group || "—",
     ])));
@@ -389,7 +419,7 @@ const views = {
       await post("/api/users", Object.fromEntries(new FormData(form)));
       render();
     });
-    wrap.append(form, tablePanel("Учетные записи", ["Логин", "Роль", "Активен"], rows.map((row) => [row.login, row.title, row.is_active ? "да" : "нет"])));
+    wrap.append(form, tablePanel("Админ-панель: учетные записи", ["Логин", "Роль", "Активен"], rows.map((row) => [row.login, row.title, row.is_active ? "да" : "нет"])));
     return wrap;
   },
   async audit() {
@@ -411,10 +441,16 @@ const views = {
   async backup() {
     const panelNode = document.createElement("section");
     panelNode.className = "panel";
-    panelNode.innerHTML = `<h2>Резервная копия</h2><p>Админ БД снимает дамп и записывает факт в учет копий. К картам пациентов эта роль не допускается.</p><button type="button">Снять копию</button><p id="backup-result"></p>`;
+    panelNode.innerHTML = `<h2>Админ-панель: резервная копия</h2><p>Админ-панель снимает дамп и записывает факт в учет копий. Загрузка SQL идет в отдельную базу zarya_restore и рабочую базу не заменяет.</p><button type="button" data-export="1">Снять копию</button><label>Импорт SQL <input type="file" accept=".sql,text/plain"></label><p id="backup-result"></p>`;
     panelNode.querySelector("button").addEventListener("click", async () => {
       const result = await post("/api/backup", {});
       panelNode.querySelector("#backup-result").textContent = `${result.fileName}: ${result.note}`;
+    });
+    panelNode.querySelector("input").addEventListener("change", async (event) => {
+      const picked = event.target.files[0];
+      if (!picked) return;
+      const result = await post("/api/backup/import", { sql: await picked.text(), fileName: picked.name });
+      panelNode.querySelector("#backup-result").textContent = `${result.fileName}: база ${result.database}, таблиц ${result.tables}. Рабочая база не изменена.`;
     });
     return panelNode;
   },
@@ -669,7 +705,27 @@ function cancelForm(slots) {
   return form;
 }
 
+function createPatientForm() {
+  const form = document.createElement("form");
+  form.className = "panel form-row";
+  form.innerHTML = `<label>ФИО <input name="fullName" required></label>
+    <label>Дата рождения <input name="birthDate" type="date" required></label>
+    <label>Телефон <input name="phone"></label>
+    <label>Полис <input name="omsPolicy" required></label>
+    <label>Срок, недель <input name="gestationalWeeks" type="number" min="1" max="45" value="20" required></label>
+    <label>Группа крови <input name="bloodGroup"></label>
+    <label>Аллергия <input name="allergyNote"></label>
+    <button>Новая карта</button>`;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await post("/api/patients", Object.fromEntries(new FormData(form)));
+    render();
+  });
+  return form;
+}
+
 function patientForm(rows) {
+  if (!rows.length) return document.createElement("div");
   const form = document.createElement("form");
   form.className = "panel form-row";
   form.innerHTML = `<label>Карта <select name="id">${rows.map((item) => `<option value="${item.id}">${item.full_name}</option>`).join("")}</select></label>

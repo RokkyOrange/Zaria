@@ -17,12 +17,22 @@
           <h1>Заря</h1>
         </div>
       </div>
-      <p class="lead">Учет записи, палат и родов. Пять ролей, у каждой свой вход.</p>
+      <p class="lead">Учет записи, палат и родов. Админ-панель и четыре пользователя.</p>
       <label>Логин <input name="login" autocomplete="username" required></label>
       <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
       <p id="login-error" class="error" hidden></p>
       <button type="submit">Войти</button>
-      <p class="hint">Учебные входы, пароль у всех один: Zarya-2026. Ресепшн belova, врач smirnova, зав. отделения orlova, пациент morozova, админ БД admin.</p>
+      <table class="accounts">
+        <thead><tr><th>Кто</th><th>Логин</th><th>Экран</th></tr></thead>
+        <tbody>
+          <tr><td>Админ-панель</td><td>admin</td><td>пользователи, журнал, копии</td></tr>
+          <tr><td>Пользователь 1</td><td>belova</td><td>ресепшн: койки, запись, пациенты</td></tr>
+          <tr><td>Пользователь 2</td><td>smirnova</td><td>врач: пребывания, приемы</td></tr>
+          <tr><td>Пользователь 3</td><td>orlova</td><td>зав. отделения: сводка, смены</td></tr>
+          <tr><td>Пользователь 4</td><td>morozova</td><td>пациент: свои записи</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">Пароль у всех учебных входов один: Zarya-2026.</p>
     </form>
   </div>
 

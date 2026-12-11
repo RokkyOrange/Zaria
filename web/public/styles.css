@@ -55,7 +55,11 @@ input, select {
   box-shadow: var(--shadow);
 }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.login-card { width: min(440px, 100%); padding: 28px; display: grid; gap: 14px; }
+.login-card { width: min(560px, 100%); padding: 28px; display: grid; gap: 14px; }
+.accounts { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.accounts th, .accounts td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+.accounts th { background: var(--paper); }
+.role-banner { margin: 0 20px 12px; font-size: 1.15rem; color: var(--green); }
 .brand { display: flex; gap: 12px; align-items: center; }
 .mark {
   width: 36px; height: 36px; border-radius: 8px; background: var(--green);

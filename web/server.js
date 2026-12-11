@@ -129,8 +129,8 @@ function createApp() {
         db.query(
           `SELECT id, full_name, birth_date,
                   CASE WHEN current_user = 'zarya_doctor'
-                       THEN CASE WHEN phone IS NULL THEN NULL ELSE left(phone, 4) || '…' END
-                       ELSE phone END AS phone,
+                       THEN CASE WHEN open_phone(phone) IS NULL THEN NULL ELSE left(open_phone(phone), 4) || '…' END
+                       ELSE open_phone(phone) END AS phone,
                   CASE WHEN current_user = 'zarya_doctor'
                        THEN left(oms_policy, 4) || '********' || right(oms_policy, 2)
                        ELSE oms_policy END AS oms_policy,
@@ -148,13 +148,53 @@ function createApp() {
     try {
       const rows = await withUser(req.sessionUser, (db) =>
         db.query(
-          `SELECT full_name, birth_date, phone, oms_policy, registered_on, gestational_weeks, blood_group
+          `SELECT full_name, birth_date, open_phone(phone) AS phone, oms_policy, registered_on, gestational_weeks, blood_group
            FROM patients ORDER BY full_name`
         )
       );
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.send(toCsv(rows.rows));
     } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post("/api/patients", auth, allow("reception"), async (req, res, next) => {
+    try {
+      const fullName = cleanText(req.body.fullName);
+      const birthDate = String(req.body.birthDate || "");
+      const omsPolicy = cleanText(req.body.omsPolicy);
+      const weeks = Number(req.body.gestationalWeeks);
+      if (!fullName || fullName.length > 120) {
+        res.status(400).json({ error: "Укажите фамилию и имя" });
+        return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+        res.status(400).json({ error: "Дата рождения в формате ГГГГ-ММ-ДД" });
+        return;
+      }
+      if (!omsPolicy || omsPolicy.length > 20) {
+        res.status(400).json({ error: "Укажите номер полиса" });
+        return;
+      }
+      if (!Number.isInteger(weeks) || weeks < 1 || weeks > 45) {
+        res.status(400).json({ error: "Срок беременности должен быть от 1 до 45" });
+        return;
+      }
+      const rows = await withUser(req.sessionUser, (db) =>
+        db.query(
+          `INSERT INTO patients (full_name, birth_date, phone, oms_policy, registered_on, gestational_weeks, blood_group, allergy_note)
+           VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, $6, $7)
+           RETURNING id`,
+          [fullName, birthDate, cleanText(req.body.phone), omsPolicy, weeks, cleanText(req.body.bloodGroup), cleanText(req.body.allergyNote)]
+        )
+      );
+      res.json({ id: rows.rows[0].id });
+    } catch (err) {
+      if (err.code === "23505") {
+        res.status(409).json({ error: "Полис уже есть в картотеке" });
+        return;
+      }
       next(err);
     }
   });
@@ -501,6 +541,35 @@ function createApp() {
     }
   });
 
+  app.post("/api/backup/import", auth, allow("admin_db"), async (req, res, next) => {
+    try {
+      const sql = String(req.body.sql || "");
+      const safeName = path.basename(String(req.body.fileName || "import.sql")).replace(/[^\w.\-]+/g, "_");
+      if (!sql.trim()) {
+        res.status(400).json({ error: "Пустой SQL" });
+        return;
+      }
+      if (sql.length > 7_000_000) {
+        res.status(400).json({ error: "Файл больше 7 МБ" });
+        return;
+      }
+      if (targetsLiveDatabase(sql)) {
+        res.status(400).json({ error: "Импорт в рабочую базу zarya запрещен" });
+        return;
+      }
+      const fileName = safeName.toLowerCase().endsWith(".sql") ? safeName : `${safeName}.sql`;
+      const dir = path.join(__dirname, "..", "backups");
+      await mkdir(dir, { recursive: true });
+      const full = path.join(dir, `import-${fileName}`);
+      await writeFile(full, sql);
+      const tables = await restoreIntoCopy(full);
+      await withUser(req.sessionUser, (db) => db.query("CALL record_sql_import($1, $2)", [fileName, "zarya_restore"]));
+      res.json({ database: "zarya_restore", fileName, tables });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.use((err, _req, res, _next) => {
     const message = err.message || "Ошибка";
     const denied = /Недостаточно прав|permission denied|row-level security/i.test(message);
@@ -587,6 +656,36 @@ function toCsv(rows) {
 function cleanText(value) {
   const text = String(value ?? "").trim();
   return text || null;
+}
+
+function targetsLiveDatabase(sql) {
+  return sql.split(/\r?\n/).some((line) => {
+    const code = line.replace(/--.*$/, "").trim();
+    if (!code) return false;
+    if (/^\\(connect|c)\s+zarya(\s|$)/i.test(code) && !/^\\(connect|c)\s+zarya_restore\b/i.test(code)) return true;
+    if (/drop\s+database\s+(if\s+exists\s+)?zarya\b/i.test(code) && !/zarya_restore/i.test(code)) return true;
+    if (/create\s+database\s+zarya\b/i.test(code) && !/zarya_restore/i.test(code)) return true;
+    if (/pg_terminate_backend/i.test(code)) return true;
+    return false;
+  });
+}
+
+async function restoreIntoCopy(fullPath) {
+  const psql = (database, extra) => execFileAsync(
+    "docker",
+    ["exec", "zarya-pg", "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", ...extra],
+    { maxBuffer: 32 * 1024 * 1024 }
+  );
+  await psql("postgres", ["-c", "DROP DATABASE IF EXISTS zarya_restore WITH (FORCE);"]);
+  await psql("postgres", ["-c", "CREATE DATABASE zarya_restore;"]);
+  await execFileAsync("docker", ["cp", fullPath, "zarya-pg:/tmp/zarya-import.sql"]);
+  await psql("zarya_restore", ["-f", "/tmp/zarya-import.sql"]);
+  const { stdout } = await execFileAsync(
+    "docker",
+    ["exec", "-i", "zarya-pg", "psql", "-U", "postgres", "-d", "zarya_restore", "-t", "-A", "-c", "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';"],
+    { maxBuffer: 1024 * 1024 }
+  );
+  return Number(String(stdout).trim());
 }
 
 async function readDump() {
